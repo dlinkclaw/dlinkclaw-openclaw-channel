@@ -346,6 +346,22 @@ export class WSClient extends EventEmitter {
     })
   }
 
+  /**
+   * 2026-11-25 ask_user 结构化提问：客户端读待答问题列表 / 单条 / 提交答案
+   * 对应核心 RPC：question.list / question.get / question.resolve
+   */
+  async questionList(params: Record<string, unknown> = {}): Promise<any> {
+    return this.sendRequest({ type: 'req', method: 'question.list', params })
+  }
+
+  async questionGet(params: { id: string }): Promise<any> {
+    return this.sendRequest({ type: 'req', method: 'question.get', params })
+  }
+
+  async questionResolve(params: { id: string; answers: Record<string, Array<string>> }): Promise<any> {
+    return this.sendRequest({ type: 'req', method: 'question.resolve', params })
+  }
+
   async sessionsGet(params: Record<string, unknown>): Promise<any> {
     const p: Record<string, unknown> = {
       sessionKey: params.sessionKey,

@@ -348,6 +348,18 @@ export class ClawServices extends EventEmitter {
         case 'sessions.describe':
           result = await this.handleSessionsDescribe(cmdMessage.params!);
           break;
+        // 2026-11-25 ask_user 结构化提问
+        case 'question.list':
+          result = await this.client?.questionList(cmdMessage.params ?? {});
+          break;
+        case 'question.get':
+          result = await this.client?.questionGet(cmdMessage.params as { id: string });
+          break;
+        case 'question.resolve':
+          result = await this.client?.questionResolve(
+            cmdMessage.params as { id: string; answers: Record<string, Array<string>> }
+          );
+          break;
         case 'sessions.resolve':
           result = await this.handleSessionsResolve(cmdMessage.params!);
           break;

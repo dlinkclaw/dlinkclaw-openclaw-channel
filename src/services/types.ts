@@ -405,6 +405,11 @@ export type CmdType =
   | 'sessions.currentModel'
   | 'sessions.abort'
 
+  // 2026-11-25 ask_user 结构化提问
+  | 'question.list'
+  | 'question.get'
+  | 'question.resolve'
+
   // 2026-10-21：终端能力（品牌中立协议，owner-only）
   | 'terminal.open'
   | 'terminal.input'

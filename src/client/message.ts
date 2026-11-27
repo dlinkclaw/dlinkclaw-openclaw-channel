@@ -914,7 +914,11 @@ export async function buildMessageContext(params: {
     message: {
       rawBody: messageBody,
       body: combinedBody,
-      commandBody: combinedBody,
+      // 2026-11-25 修复 /btw 等行首斜杠指令不生效：
+      // commandBody 之前用的是 combinedBody（已包成 "[dlink 发送人 时间] /btw ..."），
+      // 而核心的 BTW_COMMAND_RE = /^\/btw(:|\s|$)/i 要求行首匹配，包装后就匹配不到了。
+      // 这里改用未包装的原始正文（slash 消息不含发送人前缀，见上文 !messageBody.startsWith('/') 分支）。
+      commandBody: messageBody,
       bodyForAgent: combinedBody,
       inboundHistory: inboundHistory,
     },
@@ -1045,6 +1049,22 @@ export async function routeAndDispatchMessage(ctx: {
         deliver: async (payload, info) => {
           if (payload.isError) {
             logger.error(`account[${accountId}], payload error!`);
+          }
+          // 2026-11-25 ask_user 结构化提问：核心把问题挂在 payload.channelData.askUser.questionId，
+          // 业务正文在 payload.text。把它作为独立消息类型下发，客户端才能渲染成选择面板。
+          // 客户端提交答案后再走 question.resolve；未带 questionId 时行为不变。
+          const askUserQuestionId = (payload as any)?.channelData?.askUser?.questionId;
+          if (typeof askUserQuestionId === 'string' && askUserQuestionId.length > 0) {
+            await client.publishToServer({
+              streamId,
+              content: payload.text ?? '',
+              finish: true,
+              kind: 'ask_user',
+              // 问题 id 透传到客户端，答完用它调 question.resolve
+              askUser: { questionId: askUserQuestionId }
+            } as any, chatOpts);
+            logger.info(`account[${accountId}], ask_user question dispatched: ${askUserQuestionId}`);
+            return;
           }
           //info.kind='block'
           const contents: string[] = payload.text ? [payload.text] : [];
