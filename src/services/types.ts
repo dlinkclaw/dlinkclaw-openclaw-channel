@@ -412,6 +412,8 @@ export type CmdType =
 
   // 2026-11-27 进度卡片（progress_card）
   | 'progressCard.get'
+  | 'progressCard.refresh'
+  | 'progressCard.put'
 
   // 2026-10-21：终端能力（品牌中立协议，owner-only）
   | 'terminal.open'

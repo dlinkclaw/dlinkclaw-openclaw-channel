@@ -1064,6 +1064,7 @@ export class WSClient extends EventEmitter {
           break;
         }
         case 'progressCard.changed':
+          this.log('progressCard.changed >>> ' + JSON.stringify(message.payload), 'info');
           // 2026-11-27 进度卡片变更：转发给上层，由 index.ts 直推客户端
           this.emit('onProgressCardChanged', message.payload);
           break;

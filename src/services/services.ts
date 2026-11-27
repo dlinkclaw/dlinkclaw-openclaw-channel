@@ -359,6 +359,12 @@ export class ClawServices extends EventEmitter {
           result = await this.client?.questionGet(cmdMessage.params as { id: string });
           break;
         // 2026-11-27 进度卡片：代理网关 RPC，供客户端拉取当前会话卡片
+        case 'progressCard.refresh':
+          result = await this.client?.callGatewayMethod('progressCard.refresh', cmdMessage.params ?? {});
+          break;
+        case 'progressCard.put':
+          result = await this.client?.callGatewayMethod('progressCard.put', cmdMessage.params ?? {});
+          break;
         case 'progressCard.get':
           result = await this.client?.callGatewayMethod('progressCard.get', cmdMessage.params ?? {});
           break;
