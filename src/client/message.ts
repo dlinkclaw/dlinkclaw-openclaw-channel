@@ -165,13 +165,16 @@ export const buildDLReplyMessage = ({
   content,
   finish,
   kind,
-  runId
+  runId,
+  askUser
 }: {
   streamId: string,
   content: string,
   finish: boolean,
   kind: DLKind,
-  runId?: string
+  runId?: string,
+  /** 2026-11-27 ask_user：问题标识，客户端据此渲染选择面板并调 question.resolve */
+  askUser?: { questionId: string; questions?: Array<any> }
 }) => {
   const accumulator = messageAccumulators.get(streamId);
   if (!accumulator) {
@@ -210,6 +213,10 @@ export const buildDLReplyMessage = ({
     runId: accumulator.originalFields.runId,
     relayType: 'openClaw',
     relayId: accumulator.originalFields.relayId
+  }
+  // 2026-11-27 ask_user：必须显式带上，否则中继/客户端拿不到 questionId
+  if (askUser) {
+    resultMessage.askUser = askUser;
   }
   if (finish) {
     messageAccumulators.delete(streamId)
@@ -1060,12 +1067,29 @@ export async function routeAndDispatchMessage(ctx: {
               content: payload.text ?? '',
               finish: true,
               kind: 'ask_user',
-              // 问题 id 透传到客户端，答完用它调 question.resolve
+              // 2026-11-27 只透传记录 id：questions 明细由客户端调 question.get 拉取
+              // （往消息里塞 questions 曾导致 publish 报错，整条消息退化成普通气泡）
               askUser: { questionId: askUserQuestionId }
             } as any, chatOpts);
+            // 2026-11-27 登记下发上下文：超时/取消时给客户端补一条提示
+            registerQuestionDelivery(askUserQuestionId, {
+              client,
+              chatOpts,
+              streamId,
+              question: payload.text ?? ""
+            });
             logger.info(`account[${accountId}], ask_user question dispatched: ${askUserQuestionId}`);
             return;
           }
+          // 2026-11-27 过滤控制标记：agent 间交流 / 心跳产生的 NO_REPLY 等不应推给用户
+          // 命中时只清空文本，媒体仍照常下发（避免丢附件）
+          const CONTROL_TOKENS = new Set(['NO_REPLY', 'HEARTBEAT_OK', 'ANNOUNCE_SKIP', 'REPLY_SKIP']);
+          const upperText = (payload.text ?? '').trim().toUpperCase();
+          if (upperText.length > 0 && CONTROL_TOKENS.has(upperText)) {
+            logger.info(`account[${accountId}], 过滤控制标记消息 >>> ${upperText}`);
+            payload.text = '';
+          }
+
           //info.kind='block'
           const contents: string[] = payload.text ? [payload.text] : [];
           if (payload.mediaUrl || (payload.mediaUrls && payload.mediaUrls.length > 0)) {
@@ -1344,5 +1368,48 @@ export async function routeAndDispatchMessage(ctx: {
     if (!terminalSent) {
       await settleOnce('[tag_status_completed]')
     }
+  }
+}
+// ==================== 2026-11-27 ask_user 超时/取消提示 ====================
+export type QuestionDeliveryContext = {
+  client: any,
+  chatOpts: any,
+  streamId: string,
+  question: string
+};
+
+const questionDeliveries = new Map<string, QuestionDeliveryContext>();
+
+/** 记录一次 ask_user 的下发上下文，供 resolved(expired/cancelled) 时补发提示 */
+export function registerQuestionDelivery(questionId: string, ctx: QuestionDeliveryContext) {
+  questionDeliveries.set(questionId, ctx);
+  if (questionDeliveries.size > 50) {
+    const oldest = questionDeliveries.keys().next().value;
+    if (oldest) questionDeliveries.delete(oldest);
+  }
+}
+
+/**
+ * 问题未作答就结束（expired / cancelled）时补一条普通消息，
+ * 让客户端能看到「已跳过」，与 WebUI 行为一致。
+ */
+export async function notifyQuestionClosed(questionId: string, status: string) {
+  const ctx = questionDeliveries.get(questionId);
+  if (!ctx) return;
+  questionDeliveries.delete(questionId);
+  if (status === 'answered') return;
+  const firstLine = (ctx.question || '').split(String.fromCharCode(10)).find(function (l) { return l.trim().length > 0; }) || '';
+  const summary = firstLine.replace(/^Question for you:/i, '').trim().slice(0, 60);
+  const label = status === 'expired' ? '问题已超时，已跳过' : '问题已取消';
+  const content = summary ? label + '：' + summary : label;
+  try {
+    await ctx.client.publishToServer({
+      streamId: ctx.streamId,
+      content: content,
+      finish: true,
+      kind: 'block'
+    }, ctx.chatOpts);
+  } catch (e) {
+    // 提示失败不影响主流程
   }
 }

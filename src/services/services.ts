@@ -226,6 +226,9 @@ export class ClawServices extends EventEmitter {
       this.client.on('onSessionsChanged', (message) => this.emit('onSessionsChanged', message));
       this.client.on('onSessionMessage', (message) => this.emit('onSessionMessage', message));
       this.client.on('onHeartbeat', (message) => this.emit('onHeartbeat', message));
+      // 2026-11-27 ask_user：问题结束（作答/超时/取消）事件
+      this.client.on('onQuestionResolved', (message) => this.emit('onQuestionResolved', message));
+      this.client.on('onProgressCardChanged', (message) => this.emit('onProgressCardChanged', message));
 
 
 
@@ -354,6 +357,10 @@ export class ClawServices extends EventEmitter {
           break;
         case 'question.get':
           result = await this.client?.questionGet(cmdMessage.params as { id: string });
+          break;
+        // 2026-11-27 进度卡片：代理网关 RPC，供客户端拉取当前会话卡片
+        case 'progressCard.get':
+          result = await this.client?.callGatewayMethod('progressCard.get', cmdMessage.params ?? {});
           break;
         case 'question.resolve':
           result = await this.client?.questionResolve(

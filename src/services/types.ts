@@ -410,6 +410,9 @@ export type CmdType =
   | 'question.get'
   | 'question.resolve'
 
+  // 2026-11-27 进度卡片（progress_card）
+  | 'progressCard.get'
+
   // 2026-10-21：终端能力（品牌中立协议，owner-only）
   | 'terminal.open'
   | 'terminal.input'
@@ -462,6 +465,9 @@ export interface ClawMessage {
   | 'presence'
   | 'session.message'
   | 'heartbeat'
+  | 'question.requested'
+  | 'question.resolved'
+  | 'progressCard.changed'
   id: string,
   ok: boolean,
   payload: any,
@@ -488,6 +494,9 @@ export type EventType =
   | 'onPairingResult'
   /** 2026-10-22：周期上报 token 用量 */
   | 'onUsage'
+  /** 2026-11-27 进度卡片变更（progressCard.changed） */
+  | 'onProgressCardChanged'
+  | 'onProgressCard'
   | 'onTerminal'
 
 

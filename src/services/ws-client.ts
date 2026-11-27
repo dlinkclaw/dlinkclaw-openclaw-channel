@@ -35,6 +35,28 @@ import { DeviceConfig, getDeviceConfig, reqBootstrapToken, saveDeviceConfig, sig
  * OpenClaw Gateway WebSocket 客户端
  * 用于 duolian 插件内部调用 OpenClaw API
  */
+/**
+ * 2026-11-27 ask_user：question.requested 事件里的问题明细，按记录 id 缓存（模块级，跨类复用）。
+ * question.resolve 的 answers 必须以「每个问题的 questionId」作 key，记录 id（ask_xxx）不是答案 key。
+ */
+const askUserRecords = new Map<string, Array<any>>();
+
+export function rememberAskUserQuestions(recordId: string, questions: Array<any>) {
+  askUserRecords.set(recordId, questions);
+  if (askUserRecords.size > 50) {
+    const oldest = askUserRecords.keys().next().value;
+    if (oldest) askUserRecords.delete(oldest);
+  }
+}
+
+export function getAskUserQuestions(recordId: string): Array<any> | undefined {
+  return askUserRecords.get(recordId);
+}
+
+export function forgetAskUserQuestions(recordId: string) {
+  askUserRecords.delete(recordId);
+}
+
 export class WSClient extends EventEmitter {
   private ws: WebSocket | null = null;
   private readonly gatewayUrl: string;
@@ -1031,6 +1053,26 @@ export class WSClient extends EventEmitter {
         case 'heartbeat':
           this.emit('onHeartbeat', message.payload);
           break;  
+        case 'question.requested': {
+          // 2026-11-27 ask_user：缓存问题明细（含每个问题的 questionId）
+          const payload: any = message.payload;
+          if (payload?.id && Array.isArray(payload.questions)) {
+            rememberAskUserQuestions(payload.id, payload.questions);
+          }
+          this.log('ask_user 提问事件 >>> ' + JSON.stringify(message.payload), 'info');
+          this.emit('onQuestionRequested', message.payload);
+          break;
+        }
+        case 'progressCard.changed':
+          // 2026-11-27 进度卡片变更：转发给上层，由 index.ts 直推客户端
+          this.emit('onProgressCardChanged', message.payload);
+          break;
+        case 'question.resolved':
+          if ((message.payload as any)?.id) {
+            forgetAskUserQuestions((message.payload as any).id);
+          }
+          this.emit('onQuestionResolved', message.payload);
+          break;
         default:
           this.log(`Ws监听未知/未处理的事件 >>> ${event}, payload=${JSON.stringify(message.payload)}`, 'warn')
       }

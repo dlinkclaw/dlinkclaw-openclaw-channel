@@ -530,9 +530,11 @@ export class DLClient extends EventEmitter {
         finish: boolean,
         kind: DLKind,
         mediaFiles?: Array<string>,
-        session?: DLArchiveSession
+        session?: DLArchiveSession,
+        /** 2026-11-27 ask_user：问题标识，需原样透传给中继 */
+        askUser?: { questionId: string; questions?: Array<any> }
     }, autoParams?: AutoReplyOpts) {
-        const { streamId, content, finish, mediaFiles, session, kind } = params;
+        const { streamId, content, finish, mediaFiles, session, kind, askUser } = params;
         if (!this.mqttClient || !this.mqttConfig) {
             throw new Error(`${this.accountLog} client not connected`);
         }
@@ -541,7 +543,8 @@ export class DLClient extends EventEmitter {
             streamId,
             content,
             finish,
-            kind
+            kind,
+            askUser
         });
 
         if (!message) {
@@ -559,6 +562,10 @@ export class DLClient extends EventEmitter {
                     "contactId": contactId ?? '',
                     "relayId": relayId,
                     "relayType": "openClaw"
+                }
+                // 2026-11-27 ask_user：过期自动补发同样要带问题 id
+                if (askUser) {
+                    data["askUser.questionId"] = askUser.questionId;
                 }
                 if (session) {
                     data["archiveSession.archived"] = session.archived ? 'true' : 'false';
@@ -749,6 +756,15 @@ export class DLClient extends EventEmitter {
         }
         if ((!text || text.length === 0) && (!mediaFiles || mediaFiles.length === 0)) {
             throw new Error(`${channelId} account[${account.accountId}] content is empty!`);
+        }
+
+        // 2026-11-27 过滤控制标记：主动回复/任务投递走的是 autoReply（经中继，第三方渠道也会收到），
+        // NO_REPLY 等标记不该发出去。纯标记且无附件 → 直接吞掉。
+        const CONTROL_TOKENS = new Set(['NO_REPLY', 'HEARTBEAT_OK', 'ANNOUNCE_SKIP', 'REPLY_SKIP']);
+        const upperText = (text ?? '').trim().toUpperCase();
+        if (upperText.length > 0 && CONTROL_TOKENS.has(upperText) && (!mediaFiles || mediaFiles.length === 0)) {
+            this.logger.info(`${channelId} account[${account.accountId}] 过滤控制标记消息(autoReply) >>> ${upperText}`);
+            return { channel: channelId, messageId: '', chatId: '' };
         }
 
         // 从 to 中解析 sessionKey 与渠道列表

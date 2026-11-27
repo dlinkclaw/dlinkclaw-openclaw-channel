@@ -220,6 +220,19 @@ export interface DLMessagePayload {
   runId?: string, //新增runId字段，用于回传（当前正在执行的任务runId,终止agent执行chat.abort时必填）
   fromUsers?: Array<FromUser>,
   archiveSession?: DLArchiveSession,
+  /** 2026-11-27 ask_user：问题标识随消息下发，客户端答题后用它调 question.resolve */
+  askUser?: {
+    questionId: string
+    /** 每个问题的 questionId + 正文 + 选项；question.resolve 的 answers 必须按 questionId 作 key */
+    questions?: Array<{
+      questionId: string
+      header?: string
+      question: string
+      options?: Array<{ label: string; value?: string; description?: string }>
+      multiSelect?: boolean
+      isOther?: boolean
+    }>
+  },
   relayId:string
 }
 

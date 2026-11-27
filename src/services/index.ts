@@ -7,6 +7,7 @@ import { announceWaiting } from '../approval-native.js';
 import { DLClient } from "../client/dl-client.js";
 import { AskAgentReply, ClawServiceOptions, CmdMessage, CmdResponse, ReadlineType } from "./types.js";
 import ClawServices from "./services.js";
+import { notifyQuestionClosed } from '../client/message.js';
 import { SessionSync } from "./session-sync.js";
 import { setSessionSync } from "./session-sync-registry.js";
 // 2026-09-06 适配 openclaw 2026.9.1：根入口已移除，改从 core 导入
@@ -143,6 +144,21 @@ export class CmdHandler {
         };
         this.dlClient.publishEventToDLClient(slimPayload, 'onSessionsChanged', '0');
       })
+      // 2026-11-27 进度卡片变更：直推客户端（同 onSessionsChanged 通道，不落中继）
+      this.services.on('onProgressCardChanged', (payload) => {
+        if (!payload || !payload.sessionKey) return
+        this.dlClient.publishEventToDLClient({
+          sessionKey: payload.sessionKey,
+          revision: payload.revision ?? null
+        }, 'onProgressCard', '0')
+      })
+      // 2026-11-27 ask_user：问题超时/取消时给客户端补一条「已跳过」提示
+      this.services.on('onQuestionResolved', (payload) => {
+        const qid = payload && payload.id
+        const status = payload && payload.status
+        if (!qid || !status) return
+        void notifyQuestionClosed(qid, status).catch(() => {})
+      })
       this.services.on('onSessionMessage', (payload) => {
         if (!payload) {
           return;
@@ -178,6 +194,11 @@ export class CmdHandler {
           if (result_contents.length > 0) {
             const content = result_contents.join('').trim();
             if(content.length === 0){
+              return;
+            }
+
+            // 2026-11-27 控制标记（NO_REPLY 等）不推中间文本气泡
+            if (['NO_REPLY', 'HEARTBEAT_OK', 'ANNOUNCE_SKIP', 'REPLY_SKIP'].includes(content.toUpperCase())) {
               return;
             }
             // 2026-10-23：origin 可能为空，直接取 .label 会 TypeError
