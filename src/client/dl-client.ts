@@ -742,6 +742,17 @@ export class DLClient extends EventEmitter {
         return await this.http.post<any>(AUTO_RELAY_SESSION_SYNC, data);
     }
 
+    /** 2026-11-28 媒体生成用量：由 index.ts 注入到 services 的计数实现 */
+    private mediaUsageSink?: (tool: string) => void;
+
+    setMediaUsageSink(fn: (tool: string) => void) {
+        this.mediaUsageSink = fn;
+    }
+
+    /** 记录一次媒体生成成功（image/video/music_generate） */
+    recordMediaGeneration(tool: string) {
+        try { this.mediaUsageSink?.(tool); } catch { /* 统计失败不影响主流程 */ }
+    }
     async autoReply(params: {
         to: string,
         text?: string,
@@ -872,5 +883,75 @@ export class DLClient extends EventEmitter {
             }
         }
         throw new Error(`${channelId} account[${account.accountId}] Sending message failed.`);
+    }
+
+    /**
+     * 2026-11-28 show_widget：把结构化组件当作一条消息投给 dLink 客户端。
+     * 语义：
+     *   - 只投客户端（channels 空串 + msgType=chat），不镜像到第三方渠道；
+     *   - HTML 随消息体下发并由中继落库，客户端用沙箱 iframe 渲染，历史可回放；
+     *   - content 填标题，作为降级文本与客户端搜索关键字。
+     * 说明：目标段解析与 autoReply 有重复，这里刻意不抽公共函数——
+     * autoReply 的解析交织了 channels/msgType 兼容策略，改动风险高于收益。
+     */
+    async sendWidget(params: {
+        to: string,
+        html: string,
+        title?: string,
+        name?: string,
+        height?: number,
+        /** 2026-11-28：会话 key 原样传给中继，客户端组件面板按 session_key 检索 */
+        sessionKey?: string
+    }): Promise<{ channel: string; messageId: string; chatId: string }> {
+        const { to: rawTo, html, title, name, height, sessionKey } = params;
+        const { channelId, account } = this.ctx;
+        const config = account.config;
+        if (!config.configured) {
+            throw new Error(`${channelId} account[${account.accountId}] not configured`);
+        }
+        if (!html || html.length === 0) {
+            throw new Error(`${channelId} widget html is empty!`);
+        }
+
+        const target = rawTo.replace(new RegExp(`^${channelId}:`, "i"), "");
+        const isGroup = /^group:/i.test(target);
+        const seg = target.replace(/^(group|user):/i, "").split("-");
+        const chatId = seg[0];
+        const botId = seg[1];
+        // 兼容两种目标形态：
+        //   2 段 user:<chatId>-<botId>                    → 无 relayId，中继按 agentId 反查
+        //   4 段 user:<chatId>-<botId>-<botType>-<relayId> → 回复式，带 relayId
+        const legacyBotType = seg.length > 2 && seg[2] && !seg[2].includes(":") ? seg[2] : undefined;
+        const relayId = legacyBotType ? seg[3] : seg[2];
+        const botType = legacyBotType ?? "dLink";
+        if (!chatId || !botId) {
+            throw new Error(`${channelId} widget target is invalid: ${rawTo}`);
+        }
+
+        const data: Record<string, string> = {
+            "chatId": chatId,
+            "toAgent.id": botId,
+            "botType": botType,
+            "group": isGroup ? "true" : "false",
+            "content": title ?? "",
+            "relayId": relayId ?? "",
+            "relayType": "openClaw",
+            "msgType": "chat",
+            // 空串 = 只投 dLink 客户端，不投任何第三方（组件在第三方无法渲染）
+            "channels": "",
+            "widget.html": html,
+            "widget.title": title ?? "",
+            "widget.name": name ?? "",
+            "widget.height": String(height ?? 0)
+        };
+        if (sessionKey && sessionKey.length > 0) {
+            // 不传的话中继落库 sessionKey 为空，客户端按会话检索组件会查不到
+            data["toAgent.sessionKey"] = sessionKey;
+        }
+        const res = await this.http.post<string>(AUTO_RELAY_API, data);
+        if (res) {
+            return { channel: channelId, messageId: res, chatId };
+        }
+        throw new Error(`${channelId} account[${account.accountId}] Sending widget failed.`);
     }
 }

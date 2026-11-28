@@ -4,6 +4,7 @@ import { emptyPluginConfigSchema } from "openclaw/plugin-sdk/core";
 import { channelMeta, dlChannel, LOG_TAG } from "./src/channel.js";
 import { setDLLogger, setDLRuntime, isRunStopped } from "./src/runtime.js";
 import { loadPersonaBlock, currentPersonaAgent } from "./src/persona.js";
+import { registerDLWidgetPresenter } from "./src/widget-presenter.js";
 
 const meta = channelMeta;
 // 2026-10-19：调试开关改为环境变量控制，不再依赖 package.json 的 isDebug（发布时容易忘改）。
@@ -24,6 +25,8 @@ const plugin = {
         api.registerChannel({
             plugin: dlChannel
         });
+        // 2026-11-28 show_widget：注册 current-channel 呈现器，核心才会向模型暴露该工具
+        registerDLWidgetPresenter(api, meta.id);
         // 2026-08-24 立即终止：客户端点“停止”（chat.abort）后，
         // services.ts 的 handlChatAbout 会标记该 runId 已停止，
         // 这里在每次工具调用前检查，命中则 block 后续工具调用，避免 agent 继续死钻牛角尖。

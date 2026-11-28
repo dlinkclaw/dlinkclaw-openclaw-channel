@@ -36,11 +36,17 @@ export class CmdHandler {
       void this.dlClient.publishEventToDLClient({ sessionId, data }, 'onTerminal');
     }, (payload) => {
       // 2026-10-22：用量上报走服务端事件，由中继落库
-      void this.dlClient.publishEventToServer(payload, 'onUsage', '1');
+      // 2026-11-28 媒体生成用量：附加到用量事件（当日累计，中继按 relayId+date+tool 取 max）
+      const sessions = (payload as any)?.sessions;
+      const mediaUsage = this.services.mediaUsageSnapshot();
+      if ((!Array.isArray(sessions) || sessions.length === 0) && mediaUsage.length === 0) return;
+      void this.dlClient.publishEventToServer({ ...(payload as any), mediaUsage }, 'onUsage', '1');
     }, (payload) => {
       // 2026-10-29 审批推送：优先走 HTTP（可拿到审批人姓名），失败退回 MQTT 事件
       void announceWaiting(this.dlClient, payload as any);
     }, (sessionKey: string, presetId: string) => this.dlClient.checkPermission(sessionKey, presetId), (sessionKey: string, provider: string, model: string) => this.dlClient.checkModel(sessionKey, provider, model));
+    // 2026-11-28 媒体生成计数转发：message.ts 只拿到 dlClient
+    this.dlClient.setMediaUsageSink((tool) => this.services.recordMediaGeneration(tool));
     this.sessionSync = new SessionSync(this.services, this.dlClient, logger);
     setSessionSync(this.sessionSync);
   }

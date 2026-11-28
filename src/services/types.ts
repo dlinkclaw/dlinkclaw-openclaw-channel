@@ -415,6 +415,9 @@ export type CmdType =
   | 'progressCard.refresh'
   | 'progressCard.put'
 
+  // 2026-11-28 子代理进度（按父会话过滤 spawn-child）
+  | 'subagents.list'
+
   // 2026-10-21：终端能力（品牌中立协议，owner-only）
   | 'terminal.open'
   | 'terminal.input'

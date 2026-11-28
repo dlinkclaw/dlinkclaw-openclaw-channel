@@ -1,4 +1,5 @@
 // 2026-09-06 适配 openclaw 2026.9.1：根入口已移除，改从 core 导入
+import { rememberWidgetTarget } from "../widget-target-registry.js";
 import { OpenClawConfig, PluginLogger, PluginRuntime, ReplyPayload } from "openclaw/plugin-sdk/core";
 import { BotType, DLBaseBody, DLFileBody, DLImageBody, DLKind, DLMessagePayload, DLMixedBody, DLMsgType, DLQuoteBase, DLQuoteFile, DLQuoteImage, DLQuoteMixed, DLQuoteText, DLQuoteVideo, DLQuoteVoice, DLResolvedAccount, DLTextBody, DLVideoBody, DLVoiceBody, FromPerson, ToAgent } from "./types.js";
 import { DLClient } from "./dl-client.js";
@@ -684,6 +685,16 @@ export async function buildMessageContext(params: {
     dmScope: 'per-channel-peer'
   })
 
+  // 2026-11-28 show_widget：登记 sessionKey → 出站目标，供组件呈现器主动投递
+  rememberWidgetTarget({
+    sessionKey,
+    chatId,
+    toAgentId: toAgent.id,
+    botType: msg.botType,
+    relayId,
+    isGroup
+  });
+
   //拦截 /archive 指令：真正归档当前会话 + 自动新建
   if ("/archive" === messageBody.toLowerCase()) {
     await archiveSession({
@@ -1279,6 +1290,10 @@ export async function routeAndDispatchMessage(ctx: {
               kind: kind as DLKind
             });
           }
+          // 2026-11-28 媒体生成用量统计：工具结束且成功时计数
+          if (payload.phase === 'end' && payload.status === 'completed' && typeof payload.name === 'string') {
+            client.recordMediaGeneration(payload.name);
+          }
           logger.info(`onItemEvent >>> kind=${payload.kind}, phase=${payload.phase}, status =${payload.status}, content=${content.join('>')}`)
         },
         onCommandOutput: async (payload) => {
@@ -1300,21 +1315,25 @@ export async function routeAndDispatchMessage(ctx: {
           });
         },
         onPatchSummary: async (payload) => {
-          const strs: Array<string> = [];
-          if (payload.title) {
-            strs.push(payload.title);
-          }
-          if (payload.summary) {
-            strs.push(payload.summary)
-          }
-          if (strs.length > 0)
-            logger.info(`onPatchSummary 输出 >>> ${strs.join('')}`)
-          await client.publishProcessingState({
-            streamId,
-            content: strs.join(''),
-            status: 'read',
-            kind: 'patch'
-          })
+          // 2026-11-28 diffs 变更卡片：核心只给 added/modified/deleted/summary，
+          // 用 [tag_patch] + JSON 下发，客户端解析渲染成卡片；解析失败按普通文本显示。
+          const added = payload.added ?? [];
+          const modified = payload.modified ?? [];
+          const deleted = payload.deleted ?? [];
+          const summary = payload.summary ?? payload.title ?? '';
+          const total = added.length + modified.length + deleted.length;
+          logger.info('onPatchSummary 输出 >>> added=' + added.length + ' modified=' + modified.length + ' deleted=' + deleted.length);
+          if (total === 0 && !summary) return;
+          // 2026-11-28 改为事件直推（不走消息气泡）：patch 属于中间态，走消息会被最终回复覆盖。
+          // 复用 onProgressCard 事件名，payload 里用 kind 区分，客户端免改主进程即可分发。
+          client.publishEventToDLClient({
+            kind: 'patch',
+            sessionKey: personaScopeKey,
+            added,
+            modified,
+            deleted,
+            summary
+          }, 'onProgressCard', '0');
         },
         async onPlanUpdate(payload) {
           const strs: Array<string> = [];

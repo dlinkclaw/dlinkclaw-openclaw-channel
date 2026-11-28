@@ -59,6 +59,8 @@ export class ClawServices extends EventEmitter {
   private approvalTimer: NodeJS.Timeout | null = null;
   private readonly approvalSeen = new Set<string>();
   private usageTimer: NodeJS.Timeout | null = null;
+  /** 2026-11-28 媒体生成计数：date|tool -> 当日累计成功次数（内存，重启归零；中继侧取 max 防回退） */
+  private readonly mediaUsageCounter = new Map<string, number>();
   constructor(options: ClawServiceOptions, logger: PluginLogger, terminalSink?: TerminalDataSink, usagePublisher?: (payload: Record<string, unknown>) => void, approvalPublisher?: (payload: Record<string, unknown>) => void, permissionChecker?: (sessionKey: string, presetId: string) => Promise<any>, modelChecker?: (sessionKey: string, provider: string, model: string) => Promise<any>) {
     super();
     this.options = options;
@@ -144,11 +146,12 @@ export class ClawServices extends EventEmitter {
           : Array.isArray(root?.aggregates)
             ? root.aggregates
             : [];
-        if (sessions.length === 0) {
+        const mediaUsage = this.mediaUsageSnapshot();
+        if (sessions.length === 0 && mediaUsage.length === 0) {
           return;
         }
         // relayId 由中继按 apiKey 补齐，这里不传
-        this.usagePublisher!({ usageDate: endDate, capturedAt, timeZone, sessions });
+        this.usagePublisher!({ usageDate: endDate, capturedAt, timeZone, sessions, mediaUsage });
       } catch (e) {
         this.log(`usage reporter: ${String(e)}`, 'debug');
       }
@@ -157,6 +160,31 @@ export class ClawServices extends EventEmitter {
     void tick();
   }
 
+  /** 2026-11-28 记录一次媒体生成成功 */
+  recordMediaGeneration(tool: string) {
+    const name = (tool || '').toLowerCase();
+    // 2026-11-28 四类生成：图片/视频/音乐 + 语音合成(tts)
+    if (!/^(image|video|music)_generate$/.test(name) && name !== 'tts') return;
+    const date = new Date().toISOString().slice(0, 10);
+    const key = date + '|' + name;
+    this.mediaUsageCounter.set(key, (this.mediaUsageCounter.get(key) ?? 0) + 1);
+  }
+
+  /** 2026-11-28 当日+昨日媒体生成计数快照（防跨时区漏报） */
+  mediaUsageSnapshot(): Array<{ date: string; tool: string; count: number }> {
+    const today = new Date().toISOString().slice(0, 10);
+    const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const out: Array<{ date: string; tool: string; count: number }> = [];
+    for (const [key, count] of this.mediaUsageCounter) {
+      const parts = key.split('|');
+      const date = parts[0];
+      const tool = parts[1];
+      if (!date || !tool) continue;
+      if (date !== today && date !== yesterday) continue;
+      out.push({ date, tool, count });
+    }
+    return out;
+  }
   log(msg: string, type: 'info' | 'warn' | 'error' | 'debug') {
     switch (type) {
       case 'info':
@@ -364,6 +392,10 @@ export class ClawServices extends EventEmitter {
           break;
         case 'progressCard.put':
           result = await this.client?.callGatewayMethod('progressCard.put', cmdMessage.params ?? {});
+          break;
+        // 2026-11-28 子代理进度：按父会话列出 spawn 出来的子会话
+        case 'subagents.list':
+          result = await this.handleSubagentsList(cmdMessage.params as { sessionKey?: string });
           break;
         case 'progressCard.get':
           result = await this.client?.callGatewayMethod('progressCard.get', cmdMessage.params ?? {});
@@ -1122,6 +1154,26 @@ export class ClawServices extends EventEmitter {
     return await this.client?.sessionsList(params);
   }
 
+  /**
+   * 2026-11-28 子代理进度：网关没有 subagents.* RPC（实测 unknown method），
+   * 改用 sessions.list 的 spawnedBy 过滤 —— 子代理会以 spawn-child 会话存在，
+   * 且返回里带 status（running 等）。
+   */
+  private async handleSubagentsList(params: { sessionKey?: string }): Promise<any> {
+    const sessionKey = params?.sessionKey;
+    if (!sessionKey) return [];
+    const agentId = sessionKey.split(':')[1] || 'main';
+    const res = await this.client?.sessionsList({ agentId, spawnedBy: sessionKey } as any);
+    const rows: Array<any> = res?.sessions ?? [];
+    return rows.map((s: any) => ({
+      id: String(s.key ?? '').split(':').pop() ?? '',
+      sessionKey: s.key,
+      label: s.label || String(s.key ?? '').slice(-8),
+      status: s.status === 'running' ? 'running' : (s.abortedLastRun ? 'failed' : 'done'),
+      startedAt: s.createdAt ?? s.sessionStartedAt ?? null,
+      lastInteractionAt: s.lastInteractionAt ?? s.updatedAt ?? null
+    }));
+  }
   private async handleSessionList(params: Record<string, unknown>): Promise<any> {
     return await this.client?.sessionsList(params);
   }
