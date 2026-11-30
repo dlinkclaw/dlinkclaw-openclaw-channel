@@ -454,6 +454,13 @@ export type CmdType =
   | 'extCapabilities.status' //查询扩展能力安装状态（执行对应 status.sh）
   | 'extCapabilities.check' //检查扩展能力安装前置条件（执行 manifest.json 中的检测命令）
   | 'extCapabilities.install' //安装扩展能力（后台执行对应 install.sh，长任务）
+  // 2026-11-30 MCP 管理（config.get/patch + CLI probe；核心无专用 RPC）
+  | 'mcp.list'
+  | 'mcp.save'
+  | 'mcp.toggle'
+  | 'mcp.remove'
+  | 'mcp.probe'
+
 
 export type ReadlineType = Extract<CmdType, 'chat.trajectory'>
 

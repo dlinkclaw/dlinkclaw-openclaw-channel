@@ -6,6 +6,7 @@
 
 import EventEmitter from 'events';
 import { exec, spawn } from 'child_process';
+import { McpService } from "./mcp-service.js";
 import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
@@ -41,6 +42,8 @@ import { TerminalManager, TerminalDataSink } from './terminal.js';
  */
 export class ClawServices extends EventEmitter {
   private client: WSClient | null = null;
+  /** 2026-11-30 MCP 管理（config.get/patch + CLI probe） */
+  private mcpService: McpService | null = null;
   private readonly options: ClawServiceOptions;
   private isInitialized = false;
   private readonly logger: PluginLogger;
@@ -392,6 +395,22 @@ export class ClawServices extends EventEmitter {
           break;
         case 'progressCard.put':
           result = await this.client?.callGatewayMethod('progressCard.put', cmdMessage.params ?? {});
+          break;
+        // 2026-11-30 MCP 管理：核心无专用 RPC，读走 config.get、写走 config.patch（需 baseHash）
+        case 'mcp.list':
+          result = await this.getMcp().list();
+          break;
+        case 'mcp.save':
+          result = await this.getMcp().save(cmdMessage.params as { name: string; spec: any });
+          break;
+        case 'mcp.toggle':
+          result = await this.getMcp().toggle(cmdMessage.params as { name: string; enabled: boolean });
+          break;
+        case 'mcp.remove':
+          result = await this.getMcp().remove(cmdMessage.params as { name: string });
+          break;
+        case 'mcp.probe':
+          result = await this.getMcp().probe(cmdMessage.params as { name: string });
           break;
         // 2026-11-28 子代理进度：按父会话列出 spawn 出来的子会话
         case 'subagents.list':
@@ -1152,6 +1171,26 @@ export class ClawServices extends EventEmitter {
   /** 2026-11-04 会话索引同步：分页列会话 */
   async listSessionsForSync(params: Record<string, unknown>): Promise<any> {
     return await this.client?.sessionsList(params);
+  }
+
+  /**
+   * 2026-11-30 取 MCP 服务实例（懒加载；需要网关 WebSocket 已连接）。
+   * 说明：MCP 的所有读写都走 config.get / config.patch，核心没有专用 RPC；
+   * 探测只能调 CLI `openclaw mcp probe`，所以这里持有的是「配置 + 子进程」的组合能力。
+   */
+  private getMcp(): McpService {
+    if (!this.mcpService) {
+      this.mcpService = new McpService(
+        (method, params) => {
+          if (!this.client) {
+            throw new Error("网关未连接，无法读写 MCP 配置");
+          }
+          return this.client.callGatewayMethod(method, params);
+        },
+        this.logger
+      );
+    }
+    return this.mcpService;
   }
 
   /**
