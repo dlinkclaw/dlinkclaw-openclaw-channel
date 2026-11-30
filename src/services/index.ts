@@ -99,13 +99,14 @@ export class CmdHandler {
             AGENT_RELAY_MAP.set(message.runId, '');
           } else if (message.data.phase === 'end') {
             const content = AGENT_RELAY_MAP.get(message.runId);
-            if (content && content.length > 0) {
+            if (content && content.length > 0 && content != 'NO_REPLY') {
               setTimeout(() => this.dlClient.publishEventToServer({
                 runId: message.runId,
                 sessionKey: message.sessionKey,   //运行的agent SessionKey
                 content,
                 spawnedBy: message.spawnedBy      //指派任务的agent SessionKey(通过消息协议入站执行agent.ask接口的该值为空)
               }, 'onAgentReply', '0'), 1000);
+
             }
             AGENT_RELAY_MAP.delete(message.runId);
           }
@@ -163,7 +164,7 @@ export class CmdHandler {
         const qid = payload && payload.id
         const status = payload && payload.status
         if (!qid || !status) return
-        void notifyQuestionClosed(qid, status).catch(() => {})
+        void notifyQuestionClosed(qid, status).catch(() => { })
       })
       this.services.on('onSessionMessage', (payload) => {
         if (!payload) {
@@ -199,7 +200,7 @@ export class CmdHandler {
           })
           if (result_contents.length > 0) {
             const content = result_contents.join('').trim();
-            if(content.length === 0){
+            if (content.length === 0) {
               return;
             }
 
