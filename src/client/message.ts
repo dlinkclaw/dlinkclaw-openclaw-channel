@@ -1128,7 +1128,7 @@ export async function routeAndDispatchMessage(ctx: {
         },
         onSettled: async () => {
           endScopeOnce()
-    forgetStream(personaScopeKey);
+          forgetStream(personaScopeKey);
           if ((accStatus.accumulatedPayload && accStatus.accumulatedPayload.length > 0) || mediaFiles.length > 0) {
             //发送结束状态
             await client.publishProcessingState({

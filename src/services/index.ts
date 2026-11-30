@@ -99,14 +99,13 @@ export class CmdHandler {
             AGENT_RELAY_MAP.set(message.runId, '');
           } else if (message.data.phase === 'end') {
             const content = AGENT_RELAY_MAP.get(message.runId);
-            if (content && content.length > 0 && content != 'NO_REPLY') {
+            if (content && content.length > 0) {
               setTimeout(() => this.dlClient.publishEventToServer({
                 runId: message.runId,
                 sessionKey: message.sessionKey,   //运行的agent SessionKey
                 content,
                 spawnedBy: message.spawnedBy      //指派任务的agent SessionKey(通过消息协议入站执行agent.ask接口的该值为空)
               }, 'onAgentReply', '0'), 1000);
-
             }
             AGENT_RELAY_MAP.delete(message.runId);
           }
@@ -182,8 +181,6 @@ export class CmdHandler {
             return;
           }
 
-          //this.log(`onSessionMessage >>> ${JSON.stringify(payload)}`, 'warn');
-
           const stopReason = message.stopReason;
           // 2026-10-23：content 可能是字符串（非数组），直接 .map 会 TypeError
           const rawContent = message.content;
@@ -203,7 +200,6 @@ export class CmdHandler {
             if (content.length === 0) {
               return;
             }
-
             // 2026-11-27 控制标记（NO_REPLY 等）不推中间文本气泡
             if (['NO_REPLY', 'HEARTBEAT_OK', 'ANNOUNCE_SKIP', 'REPLY_SKIP'].includes(content.toUpperCase())) {
               return;
@@ -211,7 +207,7 @@ export class CmdHandler {
             // 2026-10-23：origin 可能为空，直接取 .label 会 TypeError
             const label: string | undefined = payload.origin?.label || undefined;
             if (!label) {
-              this.log(`不能StreamId...${label}`, 'error');
+              this.log(`[onSessionMessage] StreamId为空...,onAgentReply回复 >>> ${content}`, 'warn');
               this.dlClient.publishEventToServer({
                 sessionKey,
                 content,
@@ -249,10 +245,19 @@ export class CmdHandler {
       })
 
       this.services.on('onCron', (payload) => {
-        this.dlClient.publishEventToServer(payload, 'onCron', '0')
+        const summary = payload.summary;
+        if(summary && summary === 'NO_REPLY'){
+          this.log('onCron NO_REPLY[静默]', 'info');
+          return;
+        }
+        const action = payload.action;
+        if(action === 'finished'){
+          this.dlClient.publishEventToServer(payload, 'onCron', '0')
+        }
       });
 
       this.services.on('onShutdown', (_payload) => {
+        this.log(`onShutdown >>> `, 'debug')
         //TODO
       });
 
