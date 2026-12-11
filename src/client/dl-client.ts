@@ -913,7 +913,15 @@ export class DLClient extends EventEmitter {
             throw new Error(`${channelId} widget html is empty!`);
         }
 
-        const target = rawTo.replace(new RegExp(`^${channelId}:`, "i"), "");
+        // 2026-12-11 修复「生产环境 show_widget 报 RelayBot not found」。
+        //
+        // to 可能带尾段：dlink:user:<empId>-<botId>[#sk=<sessionKey>][#ch=<ewx,qq,...>]。
+        // 定时任务 / 自动化的投递目标就带 #sk=，而这里原来只剥了 channelId 前缀，
+        // 于是 botId 变成 "<agentId>#sk=agent:main:dlink:direct:<empId>"，
+        // 中继 agentRepository.findById 查不到 → 抛 RelayBot not found。
+        // autoReply 早就按 # 切开再解析，sendWidget 漏了这一步，开发环境用干净目标测不出来。
+        const cleanTo = rawTo.split("#")[0];
+        const target = cleanTo.replace(new RegExp(`^${channelId}:`, "i"), "");
         const isGroup = /^group:/i.test(target);
         const seg = target.replace(/^(group|user):/i, "").split("-");
         const chatId = seg[0];
