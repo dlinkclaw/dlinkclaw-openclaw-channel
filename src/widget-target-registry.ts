@@ -34,6 +34,9 @@ export function rememberWidgetTarget(params: {
         ? `${prefix}:${chatId}-${toAgentId}-${type}-${relayId}`
         : `${prefix}:${chatId}-${toAgentId}`;
     targets.set(sessionKey, { to, updatedAt: Date.now() });
+    if (!isGroup) {
+        lastDirect = { to, sessionKey, updatedAt: Date.now() };
+    }
     if (targets.size > MAX_ENTRIES) {
         const oldest = targets.keys().next();
         if (!oldest.done) {
@@ -47,4 +50,21 @@ export function getWidgetTarget(sessionKey?: string): string | undefined {
         return undefined;
     }
     return targets.get(sessionKey)?.to;
+}
+
+/**
+ * 2026-12-11 最近一次单聊的投递目标（供 channel.ts 生成「可整段复制」的提示词）。
+ *
+ * 起因：agent 创建定时任务时会把 delivery.to 里的 #sk= 删掉（提示词里写着「省略即默认会话」），
+ * 消息就落到默认会话（通常是 main）。根子是让它按规则拼一串 ID —— 模型不该做这种拼装。
+ * 这里把**真实值**记下来，提示词里直接给整串，agent 复制即可，不用理解格式。
+ */
+let lastDirect: { to: string; sessionKey: string; updatedAt: number } | undefined;
+
+/** 取最近一次单聊的 { to, sessionKey }；没有则 undefined */
+export function getLastDirectTemplate(): { to: string; sessionKey: string } | undefined {
+    if (!lastDirect) {
+        return undefined;
+    }
+    return { to: lastDirect.to, sessionKey: lastDirect.sessionKey };
 }
